@@ -1,16 +1,20 @@
 # Risuto
 
-Pick a mood, a year, a composer, a hero, a heroine or a singer, and Risuto builds a playlist of popular Tamil film songs from 2003 to 2013. The songs play right on the page.
+Pick a mood, a year, a film, a composer, a hero, a heroine or a singer, and Risuto builds a playlist of popular Tamil film songs from 2003 to 2013. The songs play right on the page.
 
 - **YouTube** plays every song for free. You don't need to sign in.
 - **Spotify Premium** listeners can sign in, and the songs then play through Spotify inside Risuto.
 - **Apple Music** is coming soon.
 
+Don't like a song? Press the × on its row, or the thumbs-down in the player, and it disappears from your playlists. Removed songs are remembered in your browser, and you can bring them back from the "Removed" link under the playlist title.
+
 Risuto never hosts any audio itself.
 
 ## What counts as "popular"
 
-A song is included when its videos on YouTube have at least 1 million views in total. Views are added up across uploads of the same song, because older songs are often uploaded by more than one label. A film with no song over that line is left out.
+Risuto starts from films: only released Tamil films, and only the songs from each film's soundtrack. A song is included when its video song from the film has at least 1 million views on YouTube. Views are added up across video uploads of the same song, because older songs are often uploaded by more than one label.
+
+Only video songs from the film count. Audio-only tracks (YouTube "Topic" uploads), lyric videos, jukeboxes, albums, remixes, covers and "not in film" bonus tracks are ignored. A film with no song over the line is left out.
 
 ## Where the data comes from
 

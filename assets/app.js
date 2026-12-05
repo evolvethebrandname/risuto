@@ -7,6 +7,7 @@ const UNKNOWN = 'Unknown';
 const FACETS = [
   {key:'mood', label:'Mood', type:'chips', get:s => [s.mood || UNKNOWN]},
   {key:'year', label:'Year', type:'years', get:s => [String(s.year)]},
+  {key:'film', label:'Film', type:'list', get:s => [`${s.movie} (${s.year})`]},
   {key:'composer', label:'Composer', type:'list', get:s => [s.composer || UNKNOWN]},
   {key:'hero', label:'Hero', type:'list', get:s => [s.hero || UNKNOWN]},
   {key:'heroine', label:'Heroine', type:'list', get:s => [s.heroine || UNKNOWN]},
@@ -15,6 +16,9 @@ const FACETS = [
 const state = {songs:[], sel:{}, q:'', sort:'pop', src:'youtube', shown:100, list:[]};
 FACETS.forEach(f => state.sel[f.key] = new Set());
 const listQuery = {};
+/* songs the user removed ("Not for me"), kept only in this browser */
+const hidden = new Set(JSON.parse(localStorage.getItem('risuto.hidden') || '[]'));
+const saveHidden = () => localStorage.setItem('risuto.hidden', JSON.stringify([...hidden]));
 
 /* ---------- theme ---------- */
 const themeSel = $('#theme');
@@ -34,6 +38,7 @@ async function load() {
 
 /* ---------- filtering ---------- */
 function matches(s, skip) {
+  if (hidden.has(s.id)) return false;
   for (const f of FACETS) {
     if (f.key === skip) continue;
     const sel = state.sel[f.key];
@@ -87,7 +92,8 @@ const fmtViews = v => !v ? '' : v >= 1e9 ? (v/1e9).toFixed(1)+'B' : v >= 1e6 ? (
 function title() {
   const parts = [];
   const take = k => [...state.sel[k]];
-  const comp = take('composer'), hero = take('hero'), her = take('heroine'), sing = take('singer'), mood = take('mood'), yr = take('year').map(Number).sort();
+  const film = take('film'), comp = take('composer'), hero = take('hero'), her = take('heroine'), sing = take('singer'), mood = take('mood'), yr = take('year').map(Number).sort();
+  if (film.length) parts.push(film.map(f => f.replace(/ \(\d{4}\)$/, '')).join(' & '));
   if (mood.length) parts.push(mood.join(' & '));
   if (comp.length) parts.push(comp.join(' & '));
   if (hero.length) parts.push(hero.join(' & '));
@@ -113,7 +119,8 @@ function renderRows() {
     <span class="c-movie"><b>${esc(s.movie)}</b></span>
     <span class="c-cast">${esc(s.hero || 'Unknown hero')}, ${esc(s.heroine || 'Unknown heroine')}</span>
     <span class="c-year">${s.year}</span>
-    <span class="c-views">${fmtViews(s.views)}</span></div>`).join('');
+    <span class="c-views">${fmtViews(s.views)}</span>
+    <button class="rm" data-rm="${s.id}" aria-label="Remove ${esc(s.title)}" title="Not for me: remove this song"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('');
   $('#more').hidden = L.length <= state.shown;
 }
 function render() {
@@ -121,10 +128,10 @@ function render() {
   renderFacets(); renderActive();
   const t = title(); $('#plTitle').textContent = t; document.title = (t === 'All popular songs' ? '' : t + ' · ') + 'Risuto';
   const films = new Set(state.list.map(s => s.movie)).size;
-  $('#plMeta').textContent = `${state.list.length.toLocaleString()} songs from ${films.toLocaleString()} films`;
+  $('#plMeta').innerHTML = `${state.list.length.toLocaleString()} ${state.list.length === 1 ? "song" : "songs"} from ${films.toLocaleString()} ${films === 1 ? "film" : "films"}` + (hidden.size ? ` · <button class="link" id="removedBtn">Removed (${hidden.size})</button>` : '');
   $('#count').textContent = state.list.length > state.shown ? `Showing ${state.shown} of ${state.list.length.toLocaleString()}` : '';
-  const main = ['composer','hero','heroine','singer','mood'].map(k => [...state.sel[k]].filter(v => v !== UNKNOWN)[0]).find(Boolean);
-  const yrs = [...state.sel.year].sort();
+  const main = ['film','composer','hero','heroine','singer','mood'].map(k => [...state.sel[k]].filter(v => v !== UNKNOWN)[0]).find(Boolean);
+  const yrs = [...new Set([...state.sel.year, ...[...state.sel.film].map(f => (f.match(/\((\d{4})\)$/) || [])[1]).filter(Boolean)])].sort();
   $('#cover').innerHTML = esc(main || 'Risuto mix') + `<small>${esc(yrs.length ? (yrs.length > 1 ? yrs[0] + '–' + yrs[yrs.length-1] : yrs[0]) : '2003–2013')}</small>`;
   renderRows(); writeHash();
 }
@@ -149,6 +156,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-f]');
   if (b) { const set = state.sel[b.dataset.f], v = b.dataset.v; set.has(v) ? set.delete(v) : set.add(v); state.shown = 100; render(); return; }
   const c = e.target.closest('[data-clear]'); if (c) { state.sel[c.dataset.clear].clear(); render(); return; }
+  const rm = e.target.closest('[data-rm]'); if (rm) { removeSong(rm.dataset.rm); return; }
+  if (e.target.closest('#removedBtn')) { showRemoved(); return; }
   const r = e.target.closest('.row.song');
   if (r) { const i = state.list.findIndex(s => s.id === r.dataset.id); player.playList(state.list, i); }
 });
@@ -179,8 +188,38 @@ document.addEventListener('keydown', e => {
   else if (e.key === ' ' && player.current) { e.preventDefault(); player.toggle(); }
   else if (e.key === 'n') player.next(); else if (e.key === 'p') player.prev();
 });
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); }
-function dialog(html) { $('#dlgBody').innerHTML = html; $('#dlg').showModal(); }
+function toast(msg, action) {
+  const t = $('#toast'); t.textContent = msg;
+  if (action) { const b = document.createElement('button'); b.textContent = action.label; b.onclick = () => { t.classList.remove('show'); action.run(); }; t.append(b); }
+  t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), action ? 6000 : 2600);
+}
+
+/* ---------- remove songs you don't like ---------- */
+const byId = id => state.songs.find(s => s.id === id);
+function removeSong(id) {
+  const s = byId(id); if (!s) return;
+  hidden.add(id); saveHidden();
+  const wasPlaying = player.current && player.current.id === id;
+  const qi = player.queue.findIndex(x => x.id === id);
+  if (qi >= 0) { player.queue.splice(qi, 1); if (qi < player.i || wasPlaying) player.i--; }
+  render();
+  if (wasPlaying) { if (player.i + 1 < player.queue.length) player.next(); else player.stop(); }
+  toast(`Removed "${s.title}"`, {label:'Undo', run:() => restoreSong(id)});
+}
+function restoreSong(id) { hidden.delete(id); saveHidden(); render(); }
+function showRemoved() {
+  const list = [...hidden].map(byId).filter(Boolean);
+  if (!list.length) { $('#dlg').close(); return; }
+  dialog(`<h2>Removed songs</h2><p>These stay hidden on this device. Restore any you want back.</p>
+    <div class="removed">${list.map(s => `<div class="rrow"><div><b>${esc(s.title)}</b><span class="s">${esc(s.movie)} · ${s.year}</span></div><button class="btn ghost sm" type="button" data-restore="${s.id}">Restore</button></div>`).join('')}</div>
+    ${list.length > 1 ? '<p><button class="link" type="button" data-restore="*">Restore all</button></p>' : ''}`);
+}
+$('#dlg').addEventListener('click', e => {
+  const b = e.target.closest('[data-restore]'); if (!b) return;
+  if (b.dataset.restore === '*') hidden.clear(); else hidden.delete(b.dataset.restore);
+  saveHidden(); render(); showRemoved();
+});
+function dialog(html) { $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
 
 /* ---------- source switch + sign in ---------- */
 document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
@@ -261,10 +300,16 @@ const player = {
   },
   next() { if (this.i < this.queue.length - 1) this.play(this.i + 1); },
   prev() { if (this.i > 0) this.play(this.i - 1); },
+  stop() {
+    if (state.src === 'spotify' && RisutoSpotify.ready()) { if (!RisutoSpotify.state().paused) RisutoSpotify.toggle(); }
+    else if (this.ytReady) this.yt.stopVideo();
+    this.current = null; this.i = -1; $('#player').hidden = true; document.body.style.setProperty('--player-h', '0px');
+  },
   setIcon(playing) { $('#toggleIcon').innerHTML = playing ? '<path d="M8 5v14M16 5v14" stroke-width="3"/>' : '<path d="M8 5l11 7-11 7z" fill="currentColor"/>'; $('#toggle').setAttribute('aria-label', playing ? 'Pause' : 'Play'); }
 };
 $('#toggle').onclick = () => player.toggle();
-$('#next').onclick = () => player.next(); $('#prev').onclick = () => player.prev();
+$('#next').onclick = () => player.next();
+$('#pHide').onclick = () => player.current && removeSong(player.current.id); $('#prev').onclick = () => player.prev();
 $('#expand').onclick = () => $('#player').classList.toggle('big');
 const seek = $('#seek');
 seek.oninput = () => player.seeking = true;

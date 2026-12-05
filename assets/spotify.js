@@ -105,6 +105,6 @@ window.RisutoSpotify = (() => {
     name: () => me && me.display_name,
     toggle: async () => { if (!sdk) return false; await sdk.togglePlay(); const s = await sdk.getCurrentState(); return s ? !s.paused : false; },
     seek: f => sdk && last.dur && sdk.seek(f * last.dur),
-    state: () => { const pos = last.paused ? last.pos : last.pos + (Date.now() - (last.t || Date.now())); return {pos: pos / 1000, dur: last.dur / 1000}; }
+    state: () => { const pos = last.paused ? last.pos : last.pos + (Date.now() - (last.t || Date.now())); return {pos: pos / 1000, dur: last.dur / 1000, paused: !!last.paused}; }
   };
 })();
