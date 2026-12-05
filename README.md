@@ -1,0 +1,63 @@
+# Risuto
+
+Pick a mood, a year, a composer, a hero, a heroine or a singer, and Risuto builds a playlist of popular Tamil film songs from 2003 to 2013. The songs play right on the page.
+
+- **YouTube** plays every song for free. You don't need to sign in.
+- **Spotify Premium** listeners can sign in, and the songs then play through Spotify inside Risuto.
+- **Apple Music** is coming soon.
+
+Risuto never hosts any audio itself.
+
+## What counts as "popular"
+
+A song is included when its videos on YouTube have at least 1 million views in total. Views are added up across uploads of the same song, because older songs are often uploaded by more than one label. A film with no song over that line is left out.
+
+## Where the data comes from
+
+- **Films, songs, singers and composers:** Wikipedia.
+- **Hero and heroine:** Wikidata, which records each actor's gender.
+- **Videos and view counts:** YouTube search.
+
+Anything that couldn't be found shows as "Unknown".
+
+## Files
+
+| Path | What it is |
+| --- | --- |
+| `index.html` | The page |
+| `assets/style.css` | Look and themes (Midnight, Daylight, Sandal, High contrast) |
+| `assets/app.js` | Filters, playlist and YouTube player |
+| `assets/spotify.js` | Spotify Premium sign-in and playback |
+| `config.js` | Settings, including the Spotify Client ID |
+| `data/songs-YYYY.json` | The songs for each year |
+
+Each song in the data files looks like this:
+
+```json
+{"id":"2004-a012","title":"Appadi Podu","movie":"Ghilli","year":2004,"month":4,
+ "hero":"Vijay","heroine":"Trisha","composer":"Vidyasagar","singers":["KK","Anuradha Sriram"],
+ "mood":"Dance","label":"","yt":"<YouTube video id>","views":192000000}
+```
+
+To fix a song, edit its entry in the file for its year. For example, change `"mood"` to fix the mood, or `"yt"` to fix the video.
+
+## Run it on your computer
+
+Open a terminal in this folder and run:
+
+```
+python -m http.server 8000
+```
+
+Then go to http://localhost:8000 in your browser.
+
+YouTube videos won't play if you open `index.html` straight from your files. They need to be served by a web server like the one above.
+
+## Turn on Spotify
+
+1. Sign in at https://developer.spotify.com/dashboard and click **Create app**.
+2. Give the app a name and a description. Under **Redirect URIs**, add this site's address, for example `https://evolvethebrandname.github.io/risuto/`.
+3. Tick **Web API** and **Web Playback SDK**, then save.
+4. Copy the **Client ID** into `config.js`.
+
+Spotify starts every new app in development mode. In that mode, only accounts you add under **User Management** in the dashboard can sign in.
