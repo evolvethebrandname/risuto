@@ -55,11 +55,11 @@
       <label>Sort <select id="sort"><option value="pop">Most viewed</option><option value="new">Newest first</option><option value="old">Oldest first</option><option value="az">A to Z</option></select></label>
     </div>
     <div class="table" role="table" aria-label="Songs">
-      <div class="row head" role="row"><span>#</span><span>Song</span><span class="c-movie">Film</span><span class="c-cast">Cast</span><span class="c-year">Year</span><span class="c-views">Views</span><span></span></div>
+      <div class="row head" role="row"><span>#</span><span>Song</span><span class="c-movie">Film</span><span class="c-cast">Cast</span><span class="c-year">Year</span><span class="c-views">Views</span><span></span><span></span></div>
       <div id="rows"></div>
     </div>
     <button class="btn ghost more" id="more" hidden>Show more</button>
-    <footer class="foot">Song data from Wikipedia and Wikidata. Videos play from YouTube; Risuto never hosts audio. <a href="https://github.com/evolvethebrandname/risuto" rel="noopener">Source</a></footer>
+    <footer class="foot">Song data from Wikipedia and Wikidata. Videos play from YouTube; Risuto never hosts audio. <a href="privacy.html">Privacy</a> · <a href="https://github.com/evolvethebrandname/risuto" rel="noopener">Source</a></footer>
   </main>
 </div>
 
@@ -70,6 +70,7 @@
     <button class="icon-btn" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5L8 12l10 7z" fill="currentColor"/></svg></button>
     <button class="round primary sm" id="toggle" aria-label="Pause"><svg viewBox="0 0 24 24" id="toggleIcon"><path d="M8 5v14M16 5v14" stroke-width="3"/></svg></button>
     <button class="icon-btn" id="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l10 7-10 7z" fill="currentColor"/></svg></button>
+    <button class="icon-btn like" id="pLike" aria-pressed="false" aria-label="Like this song" title="Like"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></button>
     <button class="icon-btn" id="pHide" aria-label="Not for me: remove this song and skip" title="Not for me: remove and skip"><svg viewBox="0 0 24 24"><path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.7a2 2 0 0 0-2 1.7l-1.4 9A2 2 0 0 0 4.3 15H10zM17 2h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/></svg></button>
   </div>
   <div class="p-prog"><span id="tCur">0:00</span><input type="range" id="seek" min="0" max="100" value="0" aria-label="Seek"><span id="tDur">0:00</span></div>
@@ -82,6 +83,7 @@
 
 <script src="config.js"></script>
 <script src="assets/spotify.js"></script>
+<script src="assets/account.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>

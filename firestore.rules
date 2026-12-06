@@ -1,0 +1,25 @@
+rules_version = '2';
+// Risuto security rules. Paste these into Firebase console > Firestore Database > Rules, then Publish.
+// Each signed-in person can read and change only their own record, users/{their id}.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      function isOwner() { return request.auth != null && request.auth.uid == uid; }
+      function validData() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['name', 'theme', 'src', 'hidden', 'liked', 'createdAt', 'updatedAt'])
+          && (!('name' in d) || (d.name is string && d.name.size() <= 100))
+          && (!('theme' in d) || (d.theme is string && d.theme.size() <= 20))
+          && (!('src' in d) || d.src in ['youtube', 'spotify'])
+          && (!('hidden' in d) || (d.hidden is list && d.hidden.size() <= 5000))
+          && (!('liked' in d) || (d.liked is list && d.liked.size() <= 5000));
+      }
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && validData();
+    }
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

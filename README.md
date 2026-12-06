@@ -8,6 +8,8 @@ Pick a mood, a year, a film, a composer, a hero, a heroine or a singer, and Risu
 
 Don't like a song? Press the × on its row, or the thumbs-down in the player, and it disappears from your playlists. Removed songs are remembered in your browser, and you can bring them back from the "Removed" link under the playlist title.
 
+**Accounts are optional.** Sign in with Google or with an emailed link, and your likes (♥), removed songs, theme and player choice are saved to your account and sync across your devices. Without an account they stay in your browser.
+
 Risuto never hosts any audio itself.
 
 ## What counts as "popular"
@@ -65,3 +67,17 @@ YouTube videos won't play if you open `index.html` straight from your files. The
 4. Copy the **Client ID** into `config.js`.
 
 Spotify starts every new app in development mode. In that mode, only accounts you add under **User Management** in the dashboard can sign in.
+
+## Accounts and saved data
+
+Sign-in and saved data use Google Firebase (free Spark plan):
+
+- **Firebase Authentication:** Google and email-link sign-in. No passwords.
+- **Cloud Firestore:** one record per person at `users/{their id}`, holding `name`, `theme`, `src`, `hidden` (removed song ids) and `liked` (liked song ids).
+- **`firestore.rules`:** the security rules. Each person can read and change only their own record. Whenever this file changes, paste it into Firebase console → Firestore Database → Rules and click **Publish**.
+- **`assets/account.js`:** the sign-in and sync code. It loads the Firebase SDK from Google's CDN, so there is still no build step.
+- **`privacy.html`:** the privacy policy, which Google sign-in requires.
+
+The Firebase settings in `config.js` are safe to publish; they only identify the project.
+
+To test sign-in without touching real accounts, run the Firebase emulators (`npx firebase emulators:start --only auth,firestore`) and open `http://localhost:8000/?emulator`.

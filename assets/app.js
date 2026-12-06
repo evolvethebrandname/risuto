@@ -13,18 +13,22 @@ const FACETS = [
   {key:'heroine', label:'Heroine', type:'list', get:s => [s.heroine || UNKNOWN]},
   {key:'singer', label:'Singer', type:'list', get:s => s.singers && s.singers.length ? s.singers : [UNKNOWN]},
 ];
-const state = {songs:[], sel:{}, q:'', sort:'pop', src:'youtube', shown:100, list:[]};
+const state = {songs:[], sel:{}, q:'', sort:'pop', src:'youtube', shown:100, list:[], likedOnly:false, user:null};
 FACETS.forEach(f => state.sel[f.key] = new Set());
 const listQuery = {};
 /* songs the user removed ("Not for me"), kept only in this browser */
 const hidden = new Set(JSON.parse(localStorage.getItem('risuto.hidden') || '[]'));
-const saveHidden = () => localStorage.setItem('risuto.hidden', JSON.stringify([...hidden]));
+const liked = new Set(JSON.parse(localStorage.getItem('risuto.liked') || '[]'));
+const sync = data => window.RisutoAccount && RisutoAccount.save(data);
+const saveHidden = () => { localStorage.setItem('risuto.hidden', JSON.stringify([...hidden])); sync({hidden: [...hidden]}); };
+const saveLiked = () => { localStorage.setItem('risuto.liked', JSON.stringify([...liked])); sync({liked: [...liked]}); };
 
 /* ---------- theme ---------- */
 const themeSel = $('#theme');
 const savedTheme = localStorage.getItem('risuto.theme') || 'midnight';
 document.documentElement.dataset.theme = savedTheme; themeSel.value = savedTheme;
-themeSel.onchange = () => { document.documentElement.dataset.theme = themeSel.value; localStorage.setItem('risuto.theme', themeSel.value); };
+function applyTheme(t) { if (![...themeSel.options].some(o => o.value === t)) return; document.documentElement.dataset.theme = t; themeSel.value = t; localStorage.setItem('risuto.theme', t); }
+themeSel.onchange = () => { applyTheme(themeSel.value); sync({theme: themeSel.value}); };
 
 /* ---------- data ---------- */
 async function load() {
@@ -39,6 +43,7 @@ async function load() {
 /* ---------- filtering ---------- */
 function matches(s, skip) {
   if (hidden.has(s.id)) return false;
+  if (state.likedOnly && !liked.has(s.id)) return false;
   for (const f of FACETS) {
     if (f.key === skip) continue;
     const sel = state.sel[f.key];
@@ -67,7 +72,8 @@ function counts(f) {
 const initials = n => n === UNKNOWN ? '?' : n.replace(/[^A-Za-z ]/g,' ').trim().split(/\s+/).filter(w => w.length > 1 || true).slice(-2).map(w => w[0]).join('').toUpperCase();
 function renderFacets() {
   const box = $('#facets'); const keepFocus = document.activeElement && document.activeElement.dataset.list;
-  box.innerHTML = FACETS.map(f => {
+  const mine = `<section class="facet"><h3>Your music</h3><div class="chips"><button class="chip like-chip" id="likedOnly" aria-pressed="${state.likedOnly}"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg>Liked songs<span class="n">${[...liked].filter(id => !hidden.has(id)).length}</span></button></div>${state.user ? '' : '<p class="hint">Sign in to keep your likes on every device.</p>'}</section>`;
+  box.innerHTML = mine + FACETS.map(f => {
     const c = counts(f), sel = state.sel[f.key];
     let items = [...c.entries()];
     sel.forEach(v => { if (!c.has(v)) items.push([v, 0]); });
@@ -99,7 +105,8 @@ function title() {
   if (hero.length) parts.push(hero.join(' & '));
   if (her.length) parts.push(her.join(' & '));
   if (sing.length) parts.push('sung by ' + sing.join(' & '));
-  let t = parts.length ? parts.join(' · ') : (state.q ? `Results for "${state.q}"` : 'All popular songs');
+  let t = parts.length ? parts.join(' · ') : (state.q ? `Results for "${state.q}"` : (state.likedOnly ? '' : 'All popular songs'));
+  if (state.likedOnly) t = t ? 'Liked · ' + t : 'Liked songs';
   if (yr.length) t += ', ' + (yr.length > 1 && yr[yr.length-1] - yr[0] === yr.length - 1 ? `${yr[0]}–${yr[yr.length-1]}` : yr.join(', '));
   return t;
 }
@@ -111,7 +118,7 @@ function renderActive() {
 function renderRows() {
   const L = state.list, rows = $('#rows');
   if (!state.songs.length) { rows.innerHTML = '<div class="empty"><b>Loading songs…</b></div>'; return; }
-  if (!L.length) { rows.innerHTML = '<div class="empty"><b>No songs match all of these</b>Remove a filter above, or try Surprise me.</div>'; $('#more').hidden = true; return; }
+  if (!L.length) { rows.innerHTML = state.likedOnly && !liked.size ? '<div class="empty"><b>No liked songs yet</b>Tap the heart on any song to add it here.</div>' : '<div class="empty"><b>No songs match all of these</b>Remove a filter above, or try Surprise me.</div>'; $('#more').hidden = true; return; }
   const cur = player.current && player.current.id;
   rows.innerHTML = L.slice(0, state.shown).map((s,i) => `<div class="row song ${s.id===cur?'playing':''}" role="row" data-id="${s.id}">
     <button class="idx" aria-label="Play ${esc(s.title)}"><span>${i+1}</span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg></button>
@@ -120,6 +127,7 @@ function renderRows() {
     <span class="c-cast">${esc(s.hero || 'Unknown hero')}, ${esc(s.heroine || 'Unknown heroine')}</span>
     <span class="c-year">${s.year}</span>
     <span class="c-views">${fmtViews(s.views)}</span>
+    <button class="like" data-like="${s.id}" aria-pressed="${liked.has(s.id)}" aria-label="${liked.has(s.id) ? 'Unlike' : 'Like'} ${esc(s.title)}" title="${liked.has(s.id) ? 'Liked' : 'Like'}"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg></button>
     <button class="rm" data-rm="${s.id}" aria-label="Remove ${esc(s.title)}" title="Not for me: remove this song"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('');
   $('#more').hidden = L.length <= state.shown;
 }
@@ -132,7 +140,7 @@ function render() {
   $('#count').textContent = state.list.length > state.shown ? `Showing ${state.shown} of ${state.list.length.toLocaleString()}` : '';
   const main = ['film','composer','hero','heroine','singer','mood'].map(k => [...state.sel[k]].filter(v => v !== UNKNOWN)[0]).find(Boolean);
   const yrs = [...new Set([...state.sel.year, ...[...state.sel.film].map(f => (f.match(/\((\d{4})\)$/) || [])[1]).filter(Boolean)])].sort();
-  $('#cover').innerHTML = esc(main || 'Risuto mix') + `<small>${esc(yrs.length ? (yrs.length > 1 ? yrs[0] + '–' + yrs[yrs.length-1] : yrs[0]) : '2003–2013')}</small>`;
+  $('#cover').innerHTML = esc(main || (state.likedOnly ? 'Liked songs' : 'Risuto mix')) + `<small>${esc(yrs.length ? (yrs.length > 1 ? yrs[0] + '–' + yrs[yrs.length-1] : yrs[0]) : '2003–2013')}</small>`;
   renderRows(); writeHash();
 }
 
@@ -142,6 +150,7 @@ function writeHash() {
   FACETS.forEach(f => { if (state.sel[f.key].size) p.set(f.key, [...state.sel[f.key]].join('|')); });
   if (state.q) p.set('q', state.q);
   if (state.sort !== 'pop') p.set('sort', state.sort);
+  if (state.likedOnly) p.set('liked', '1');
   const h = p.toString(); history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
 }
 function readHash() {
@@ -149,6 +158,7 @@ function readHash() {
   FACETS.forEach(f => { state.sel[f.key] = new Set((p.get(f.key) || '').split('|').filter(Boolean)); });
   state.q = (p.get('q') || '').toLowerCase(); $('#q').value = state.q;
   state.sort = p.get('sort') || 'pop'; $('#sort').value = state.sort;
+  state.likedOnly = p.get('liked') === '1';
 }
 
 /* ---------- events ---------- */
@@ -157,6 +167,8 @@ document.addEventListener('click', e => {
   if (b) { const set = state.sel[b.dataset.f], v = b.dataset.v; set.has(v) ? set.delete(v) : set.add(v); state.shown = 100; render(); return; }
   const c = e.target.closest('[data-clear]'); if (c) { state.sel[c.dataset.clear].clear(); render(); return; }
   const rm = e.target.closest('[data-rm]'); if (rm) { removeSong(rm.dataset.rm); return; }
+  const lk = e.target.closest('[data-like]'); if (lk) { toggleLike(lk.dataset.like); return; }
+  if (e.target.closest('#likedOnly')) { state.likedOnly = !state.likedOnly; state.shown = 100; render(); return; }
   if (e.target.closest('#removedBtn')) { showRemoved(); return; }
   const r = e.target.closest('.row.song');
   if (r) { const i = state.list.findIndex(s => s.id === r.dataset.id); player.playList(state.list, i); }
@@ -166,7 +178,7 @@ document.addEventListener('input', e => {
 });
 let qt; $('#q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { state.q = e.target.value.trim().toLowerCase(); state.shown = 100; render(); }, 150); });
 $('#sort').onchange = e => { state.sort = e.target.value; render(); };
-$('#clearAll').onclick = () => { FACETS.forEach(f => state.sel[f.key].clear()); state.q = ''; $('#q').value = ''; render(); };
+$('#clearAll').onclick = () => { state.likedOnly = false; FACETS.forEach(f => state.sel[f.key].clear()); state.q = ''; $('#q').value = ''; render(); };
 $('#more').onclick = () => { state.shown += 200; renderRows(); render(); };
 $('#playAll').onclick = () => player.playList(state.list, 0);
 $('#shuffle').onclick = () => { const L = [...state.list]; for (let i = L.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [L[i], L[j]] = [L[j], L[i]]; } player.playList(L, 0); };
@@ -229,6 +241,7 @@ document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
   setSource(src);
 });
 function setSource(src) {
+  if (state.src !== src) sync({src});
   state.src = src; localStorage.setItem('risuto.src', src);
   document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-checked', String(x.dataset.src === src)));
   $('#pSrc').textContent = src === 'spotify' ? 'Spotify' : 'YouTube';
@@ -236,19 +249,117 @@ function setSource(src) {
   if (player.current) player.play(player.i);
 }
 function updateAccount() {
-  const a = $('#account');
-  a.textContent = RisutoSpotify.ready() ? (RisutoSpotify.name() || 'Spotify connected') : 'Sign in';
+  const a = $('#account'), u = state.user;
+  if (u) {
+    const ini = u.name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+    a.innerHTML = u.photo ? `<img class="avatar" src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(ini)}</span>`;
+    a.classList.add('signed-in'); a.setAttribute('aria-label', `Account: ${u.name}`);
+  } else {
+    a.textContent = 'Sign in'; a.classList.remove('signed-in'); a.removeAttribute('aria-label');
+  }
 }
-$('#account').onclick = () => {
+const spotifyBlock = () => {
   const sp = RisutoSpotify.ready();
-  dialog(`<h2>Sign in</h2>
-  <p><b>YouTube</b> plays every song for free, no sign-in needed. Saving playlists to your YouTube account is coming later.</p>
-  <p><b>Spotify</b> plays songs inside Risuto if you have Spotify Premium.</p>
-  <p>${sp ? '<button class="btn ghost" type="button" id="spOut">Disconnect Spotify</button>' : '<button class="btn solid" type="button" id="spIn">Connect Spotify Premium</button>'}</p>
-  <p><b>Apple Music</b> is coming soon.</p>`);
+  return `<div class="dlg-sec"><h3>Spotify</h3><p>Plays songs inside Risuto with Spotify Premium.${sp ? ` Connected as ${esc(RisutoSpotify.name() || 'Spotify user')}.` : ''}</p>
+  ${sp ? '<button class="btn ghost" type="button" id="spOut">Disconnect Spotify</button>' : '<button class="btn ghost" type="button" id="spIn">Connect Spotify Premium</button>'}</div>`;
+};
+function wireSpotify() {
   const i = $('#spIn'), o = $('#spOut');
   if (i) i.onclick = () => RisutoSpotify.login();
   if (o) o.onclick = () => { RisutoSpotify.logout(); setSource('youtube'); $('#dlg').close(); };
+}
+$('#account').onclick = () => state.user ? accountDialog() : signInDialog();
+function signInDialog() {
+  const can = window.RisutoAccount && RisutoAccount.available();
+  dialog(`<h2>Sign in to Risuto</h2>
+  <p>Keep your liked songs, removed songs and settings on every device. Risuto works without an account too.</p>
+  ${can ? `<button class="btn solid wide" type="button" id="gIn">Continue with Google</button>
+  <div class="or"><span>or</span></div>
+  <div class="email-row"><input type="email" id="emIn" placeholder="you@example.com" autocomplete="email" aria-label="Email address"><button class="btn ghost" type="button" id="emGo">Email me a link</button></div>
+  <p class="s" id="emMsg">We'll email you a link that signs you in. No password needed.</p>` : '<p><b>Sign-in is not available right now.</b> Please try again later.</p>'}
+  <p class="s">By signing in you agree to our <a href="privacy.html">privacy policy</a>.</p>
+  ${spotifyBlock()}`);
+  wireSpotify();
+  if (!can) return;
+  $('#gIn').onclick = async () => {
+    try { await RisutoAccount.signInGoogle(); $('#dlg').close(); }
+    catch (e) { const m = RisutoAccount.friendly(e); if (m) toast(m); }
+  };
+  const go = async () => {
+    const em = $('#emIn').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(em)) { $('#emMsg').textContent = "That email address doesn't look right."; return; }
+    $('#emGo').disabled = true;
+    try { await RisutoAccount.sendLink(em); $('#emMsg').innerHTML = `<b>Check your email.</b> We sent a sign-in link to ${esc(em)}. Open it on this device.`; }
+    catch (e) { $('#emMsg').textContent = RisutoAccount.friendly(e); }
+    $('#emGo').disabled = false;
+  };
+  $('#emGo').onclick = go; $('#emIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+}
+function accountDialog() {
+  const u = state.user;
+  dialog(`<h2>${esc(u.name)}</h2><p class="s">${esc(u.email)}</p>
+  <div class="stats"><div><b>${liked.size}</b><span>liked</span></div><div><b>${hidden.size}</b><span>removed</span></div></div>
+  <p>Your likes, removed songs and settings are saved to your account and sync across devices.</p>
+  <p><button class="btn ghost" type="button" id="outBtn">Sign out</button></p>
+  ${spotifyBlock()}
+  <div class="dlg-sec"><h3>Delete account</h3><p>Removes your account and everything saved in it. This can't be undone.</p><button class="btn danger" type="button" id="delBtn">Delete my account</button></div>
+  <p class="s"><a href="privacy.html">Privacy policy</a></p>`);
+  wireSpotify();
+  $('#outBtn').onclick = async () => { await RisutoAccount.signOut(); $('#dlg').close(); };
+  $('#delBtn').onclick = () => {
+    const b = $('#delBtn');
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Yes, delete everything'; return; }
+    b.disabled = true;
+    RisutoAccount.deleteAccount().then(() => { $('#dlg').close(); toast('Your account was deleted'); })
+      .catch(e => { b.disabled = false; toast(RisutoAccount.friendly(e)); });
+  };
+}
+function askEmail() {
+  return new Promise(res => {
+    dialog(`<h2>Confirm your email</h2><p>You opened the sign-in link on a different device or browser. Type the email address you used.</p>
+    <div class="email-row"><input type="email" id="emAsk" autocomplete="email" aria-label="Email address"><button class="btn solid" type="button" id="emOk">Sign in</button></div>`);
+    const done = () => { const v = $('#emAsk').value.trim(); $('#dlg').close(); res(v); };
+    $('#emOk').onclick = done; $('#emAsk').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); done(); } };
+    $('#dlg').addEventListener('close', () => res(''), {once: true});
+  });
+}
+
+/* ---------- likes ---------- */
+function toggleLike(id) {
+  const s = byId(id); if (!s) return;
+  liked.has(id) ? liked.delete(id) : liked.add(id); saveLiked();
+  render(); updatePlayerLike();
+  toast(liked.has(id) ? `Added "${s.title}" to Liked songs` : `Removed "${s.title}" from Liked songs`);
+}
+function updatePlayerLike() {
+  const b = $('#pLike'), c = player.current; if (!b) return;
+  const on = !!(c && liked.has(c.id)); b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', on ? 'Unlike this song' : 'Like this song');
+}
+
+/* ---------- account data in and out ---------- */
+function applyData(d) {
+  hidden.clear(); (d.hidden || []).forEach(x => hidden.add(x)); localStorage.setItem('risuto.hidden', JSON.stringify([...hidden]));
+  liked.clear(); (d.liked || []).forEach(x => liked.add(x)); localStorage.setItem('risuto.liked', JSON.stringify([...liked]));
+  if (d.theme) applyTheme(d.theme);
+  if (d.src && d.src !== state.src && (d.src === 'youtube' || RisutoSpotify.ready())) { state.src = d.src; localStorage.setItem('risuto.src', d.src); document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-checked', String(x.dataset.src === d.src))); }
+  if (state.songs.length) render();
+  updatePlayerLike();
+}
+const accountHooks = {
+  toast,
+  askEmail,
+  localData: () => ({theme: themeSel.value, src: state.src, hidden: [...hidden], liked: [...liked]}),
+  onUser: (u, data) => {
+    const wasIn = !!state.user;
+    state.user = u; updateAccount();
+    if (u && data) { applyData(data); if (u.fresh) toast(`Signed in as ${u.name}`); }
+    if (!u && wasIn) {
+      // Signed out: clear this device so the next person starts fresh. Everything stays in the account.
+      applyData({hidden: [], liked: []}); toast('Signed out. Your songs are saved in your account.');
+    }
+    if (state.songs.length) renderFacets();
+  },
+  onRemote: d => applyData(d)
 };
 
 /* ---------- player ---------- */
@@ -261,6 +372,7 @@ const player = {
     $('#player').hidden = false; document.body.style.setProperty('--player-h', '84px');
     $('#pTitle').textContent = s.title; $('#pSub').textContent = `${s.movie} · ${(s.singers||[]).join(', ')}`;
     document.querySelectorAll('.row.song').forEach(r => r.classList.toggle('playing', r.dataset.id === s.id));
+    updatePlayerLike();
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({title: s.title, artist: (s.singers||[]).join(', '), album: s.movie, artwork: s.yt ? [{src:`https://i.ytimg.com/vi/${s.yt}/hqdefault.jpg`, sizes:'480x360'}] : []});
     if (state.src === 'spotify' && RisutoSpotify.ready()) {
       $('.p-video').style.background = `center/cover url(https://i.ytimg.com/vi/${s.yt}/mqdefault.jpg)`;
@@ -309,7 +421,8 @@ const player = {
 };
 $('#toggle').onclick = () => player.toggle();
 $('#next').onclick = () => player.next();
-$('#pHide').onclick = () => player.current && removeSong(player.current.id); $('#prev').onclick = () => player.prev();
+$('#pHide').onclick = () => player.current && removeSong(player.current.id);
+$('#pLike').onclick = () => player.current && toggleLike(player.current.id); $('#prev').onclick = () => player.prev();
 $('#expand').onclick = () => $('#player').classList.toggle('big');
 const seek = $('#seek');
 seek.oninput = () => player.seeking = true;
@@ -324,5 +437,6 @@ setInterval(() => player.tick(), 500);
 /* ---------- boot ---------- */
 RisutoSpotify.init(CFG.spotifyClientId, { onReady: () => { updateAccount(); if (localStorage.getItem('risuto.src') === 'spotify') setSource('spotify'); }, toast });
 updateAccount();
+if (window.RisutoAccount) RisutoAccount.init(CFG.firebase, accountHooks);
 load();
 })();
