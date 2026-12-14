@@ -32,6 +32,7 @@ async function load() {
   const parts = await Promise.all(years.map(y => fetch(`data/songs-${y}.json`).then(r => r.ok ? r.json() : []).catch(() => [])));
   state.songs = parts.flat();
   state.songs.forEach(s => s._q = [s.title, s.movie, s.composer, s.hero, s.heroine, ...(s.singers||[])].join(' ').toLowerCase());
+  rankComposers();
   readHash();
   render();
 }
@@ -123,9 +124,36 @@ function renderRows() {
     <button class="rm" data-rm="${s.id}" aria-label="Remove ${esc(s.title)}" title="Not for me: remove this song"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join('');
   $('#more').hidden = L.length <= state.shown;
 }
+/* composer icons: ordered by total YouTube views of their songs, most popular first */
+let composerOrder = [], showAllComposers = false;
+function rankComposers() {
+  const views = new Map(), songs = new Map();
+  for (const s of state.songs) {
+    if (!s.composer) continue;
+    views.set(s.composer, (views.get(s.composer) || 0) + (s.views || 0));
+    songs.set(s.composer, (songs.get(s.composer) || 0) + 1);
+  }
+  composerOrder = [...views.keys()].sort((a, b) => views.get(b) - views.get(a) || songs.get(b) - songs.get(a));
+}
+const monogram = n => { const w = n.replace(/[^A-Za-z ]/g, ' ').trim().split(/\s+/); return (w.length > 1 ? w[0][0] + w[w.length-1][0] : n.slice(0, 2)).toUpperCase(); };
+const hue = n => { let h = 0; for (const c of n) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+function renderComposers() {
+  const box = $('#composers'); if (!composerOrder.length) { box.innerHTML = ''; return; }
+  const c = counts(FACETS.find(f => f.key === 'composer')), sel = state.sel.composer;
+  const top = showAllComposers ? composerOrder : composerOrder.slice(0, 12);
+  [...sel].forEach(v => { if (!top.includes(v) && v !== UNKNOWN) top.push(v); });
+  box.classList.toggle('all', showAllComposers);
+  box.innerHTML = top.map(name => {
+    const n = c.get(name) || 0, on = sel.has(name);
+    return `<button class="comp" data-comp="${esc(name)}" aria-pressed="${on}" ${!n && !on ? 'data-empty' : ''} title="${esc(name)}: ${n} ${n === 1 ? 'song' : 'songs'}">
+      <span class="comp-av" style="--h:${hue(name)}">${esc(monogram(name))}</span><span class="comp-name">${esc(name)}</span><span class="n">${n} ${n === 1 ? 'song' : 'songs'}</span></button>`;
+  }).join('');
+  $('#compMore').textContent = showAllComposers ? 'Show fewer' : `Show all ${composerOrder.length}`;
+  $('#compMore').setAttribute('aria-expanded', String(showAllComposers));
+}
 function render() {
   state.list = filtered();
-  renderFacets(); renderActive();
+  renderFacets(); renderActive(); renderComposers();
   const t = title(); $('#plTitle').textContent = t; document.title = (t === 'All popular songs' ? '' : t + ' · ') + 'Risuto';
   const films = new Set(state.list.map(s => s.movie)).size;
   $('#plMeta').innerHTML = `${state.list.length.toLocaleString()} ${state.list.length === 1 ? "song" : "songs"} from ${films.toLocaleString()} ${films === 1 ? "film" : "films"}` + (hidden.size ? ` · <button class="link" id="removedBtn">Removed (${hidden.size})</button>` : '');
@@ -153,6 +181,12 @@ function readHash() {
 
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
+  const cb = e.target.closest('[data-comp]');
+  if (cb) {
+    /* a composer icon shows only that composer's songs; other filters still apply on top. Click again to clear. */
+    const set = state.sel.composer, v = cb.dataset.comp, only = set.size === 1 && set.has(v);
+    set.clear(); if (!only) set.add(v); state.shown = 100; render(); return;
+  }
   const b = e.target.closest('[data-f]');
   if (b) { const set = state.sel[b.dataset.f], v = b.dataset.v; set.has(v) ? set.delete(v) : set.add(v); state.shown = 100; render(); return; }
   const c = e.target.closest('[data-clear]'); if (c) { state.sel[c.dataset.clear].clear(); render(); return; }
@@ -165,6 +199,7 @@ document.addEventListener('input', e => {
   if (e.target.dataset.list) { listQuery[e.target.dataset.list] = e.target.value; renderFacets(); }
 });
 let qt; $('#q').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { state.q = e.target.value.trim().toLowerCase(); state.shown = 100; render(); }, 150); });
+$('#compMore').onclick = () => { showAllComposers = !showAllComposers; renderComposers(); };
 $('#sort').onchange = e => { state.sort = e.target.value; render(); };
 $('#clearAll').onclick = () => { FACETS.forEach(f => state.sel[f.key].clear()); state.q = ''; $('#q').value = ''; render(); };
 $('#more').onclick = () => { state.shown += 200; renderRows(); render(); };
