@@ -154,8 +154,9 @@ dialog code{background:var(--surface2);padding:1px 6px;border-radius:6px;color:v
   .filters.open{transform:none}
   main{padding:18px 14px calc(var(--player-h) + 24px)}
   .cover{width:88px;height:88px;font-size:14px}
-  .row{grid-template-columns:36px minmax(0,1fr) 56px 96px}.c-movie,.c-year{display:none}
-  .acts{gap:0}.act{width:30px}
+  .row{grid-template-columns:36px minmax(0,1fr) 96px}.c-movie,.c-year,.c-views{display:none}
+  .acts{gap:0}
+  .comp-head{flex-wrap:wrap;row-gap:2px}.comp-head h2{white-space:nowrap}.comp-head .s{order:3;flex-basis:100%}
   .row.head{top:0;position:static}
   .player{grid-template-columns:96px minmax(0,1fr) auto;padding-right:10px;gap:10px}
   .p-video{width:96px}.p-prog,.p-right{display:none}
@@ -233,3 +234,15 @@ dialog code{background:var(--surface2);padding:1px 6px;border-radius:6px;color:v
 .pl-new{display:flex;gap:8px;margin-top:10px}
 .pl-new input{flex:1;min-width:0;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);outline:none}
 .pl-new input:focus{border-color:var(--accent)}
+
+/* ---------- account ---------- */
+#account.signed-in{padding:0;width:38px;justify-content:center;border-radius:50%;overflow:hidden}
+.avatar{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font:700 14px var(--display);object-fit:cover}
+.btn.wide{width:100%;justify-content:center;height:44px;margin-top:6px}
+.btn.danger{background:transparent;border-color:#e5484d;color:#e5484d}.btn.danger:hover{background:rgba(229,72,77,.1)}
+.or{display:flex;align-items:center;gap:10px;margin:14px 0;color:var(--muted);font-size:12.5px}.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.email-row{display:flex;gap:8px}.email-row input{flex:1;min-width:0;height:38px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit}
+dialog .s{font-size:13px;color:var(--muted)}
+.dlg-sec{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}.dlg-sec h3{margin:0 0 4px;font:600 14px var(--display)}
+.stats{display:flex;gap:10px;margin:12px 0}.stats div{flex:1;padding:10px 12px;border:1px solid var(--line);border-radius:10px}.stats b{display:block;font:700 20px var(--display);color:var(--text)}.stats span{font-size:12.5px;color:var(--muted)}
+@media (max-width:860px){.act{width:30px;opacity:.75}.heart[aria-pressed=true]{opacity:1}}

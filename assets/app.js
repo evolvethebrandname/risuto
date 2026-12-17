@@ -13,12 +13,14 @@ const FACETS = [
   {key:'heroine', label:'Heroine', type:'list', get:s => [s.heroine || UNKNOWN]},
   {key:'singer', label:'Singer', type:'list', get:s => s.singers && s.singers.length ? s.singers : [UNKNOWN]},
 ];
-const state = {songs:[], sel:{}, q:'', sort:'pop', src:'youtube', shown:100, list:[], view:''};
+const state = {songs:[], sel:{}, q:'', sort:'pop', src:'youtube', shown:100, list:[], view:'', user:null};
 FACETS.forEach(f => state.sel[f.key] = new Set());
 const listQuery = {};
 /* songs the user removed ("Not for me"), kept only in this browser */
 const hidden = new Set(JSON.parse(localStorage.getItem('risuto.hidden') || '[]'));
-const saveHidden = () => localStorage.setItem('risuto.hidden', JSON.stringify([...hidden]));
+/* signed-in users: changes are also saved to their account (assets/account.js) */
+const sync = data => window.RisutoAccount && state.user && RisutoAccount.save(data);
+const saveHidden = () => { localStorage.setItem('risuto.hidden', JSON.stringify([...hidden])); sync({hidden: [...hidden]}); };
 
 /* moods: one emoji and colour each, used on the mood tiles, song rows and album covers */
 const MOODS = {
@@ -28,19 +30,24 @@ const MOODS = {
 const moodEmoji = m => (MOODS[m] || {}).e || (m === UNKNOWN ? '❔' : '🎵');
 const moodHue = m => (MOODS[m] || {}).h ?? 220;
 
-/* the user's library: liked songs, favourite albums (composer + mood) and playlists, kept in this browser */
+/* the user's library.
+   Liked songs and favourite albums (composer + mood) work without an account: they're kept in this browser,
+   and in the account too once signed in. Playlists need an account and live only in Firestore. */
 const LIB_KEY = 'risuto.library';
 const lib = (() => {
   let v = {}; try { v = JSON.parse(localStorage.getItem(LIB_KEY) || '{}') || {}; } catch (e) {}
-  return {liked: Array.isArray(v.liked) ? v.liked : [], albums: Array.isArray(v.albums) ? v.albums : [], playlists: Array.isArray(v.playlists) ? v.playlists : []};
+  let liked = Array.isArray(v.liked) ? v.liked : [];
+  try { const old = JSON.parse(localStorage.getItem('risuto.liked') || '[]'); liked = [...new Set([...liked, ...old])]; localStorage.removeItem('risuto.liked'); } catch (e) {}
+  return {liked, albums: Array.isArray(v.albums) ? v.albums : [], playlists: []};
 })();
-const saveLib = () => localStorage.setItem(LIB_KEY, JSON.stringify(lib));
+const saveLib = () => { localStorage.setItem(LIB_KEY, JSON.stringify({liked: lib.liked, albums: lib.albums})); sync({liked: lib.liked, albums: lib.albums}); };
 const isLiked = id => lib.liked.includes(id);
 const playlistById = id => lib.playlists.find(p => p.id === id);
 const albumIndex = (c, m) => lib.albums.findIndex(a => a.composer === c && a.mood === m);
-const newId = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-3);
 /* state.view is '' (all songs), 'liked', or 'pl:<id>' (one playlist) */
+let authKnown = false, plLoaded = false;
 function viewInfo() {
+  if (state.view.startsWith('pl:') && !(authKnown && (!state.user || plLoaded))) return {kind:'loading', name:'Loading playlist…', ids:[]};
   if (state.view === 'liked') return {kind:'liked', name:'Liked songs', ids: lib.liked};
   if (state.view.startsWith('pl:')) { const p = playlistById(state.view.slice(3)); if (p) return {kind:'pl', name:p.name, ids:p.songs, pl:p}; }
   return null;
@@ -50,7 +57,8 @@ function viewInfo() {
 const themeSel = $('#theme');
 const savedTheme = localStorage.getItem('risuto.theme') || 'midnight';
 document.documentElement.dataset.theme = savedTheme; themeSel.value = savedTheme;
-themeSel.onchange = () => { document.documentElement.dataset.theme = themeSel.value; localStorage.setItem('risuto.theme', themeSel.value); };
+function applyTheme(t) { if (![...themeSel.options].some(o => o.value === t)) return; document.documentElement.dataset.theme = t; themeSel.value = t; localStorage.setItem('risuto.theme', t); }
+themeSel.onchange = () => { applyTheme(themeSel.value); sync({theme: themeSel.value}); };
 
 /* ---------- data ---------- */
 async function load() {
@@ -146,7 +154,8 @@ function renderRows() {
   if (!state.songs.length) { rows.innerHTML = '<div class="empty"><b>Loading songs…</b></div>'; return; }
   if (!L.length) {
     const v = viewInfo(), anyFilter = state.q || FACETS.some(f => state.sel[f.key].size);
-    rows.innerHTML = v && !anyFilter
+    rows.innerHTML = v && v.kind === 'loading' ? '<div class="empty"><b>Loading your playlist…</b></div>'
+      : v && !anyFilter
       ? (v.kind === 'liked' ? '<div class="empty"><b>No liked songs yet</b>Tap the ♡ on any song to keep it here.</div>' : '<div class="empty"><b>This playlist is empty</b>Tap the ＋ on any song to add it here.</div>')
       : '<div class="empty"><b>No songs match all of these</b>Remove a filter above, or try Surprise me.</div>';
     $('#more').hidden = true; return;
@@ -210,13 +219,14 @@ function renderMoods() {
 /* "Your library" strip: all songs, liked songs, saved albums, playlists */
 function renderLibrary() {
   const v = state.view;
+  $('#libSub').textContent = state.user ? 'Saved to your account' : 'Likes and albums stay in this browser. Sign in to make playlists.';
   const albumOn = a => !v && state.sel.composer.size === 1 && state.sel.mood.size === 1 && state.sel.composer.has(a.composer) && state.sel.mood.has(a.mood);
   const items = [
     `<button class="lib" data-view="" aria-pressed="${!v && !lib.albums.some(albumOn)}"><span class="lib-e">🎧</span><span class="lib-t">All songs</span></button>`,
     `<button class="lib" data-view="liked" aria-pressed="${v === 'liked'}"><span class="lib-e">❤️</span><span class="lib-t">Liked songs</span><span class="n">${lib.liked.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`,
     ...lib.albums.map((a, i) => `<button class="lib album" data-album="${i}" aria-pressed="${albumOn(a)}" style="--h:${hue(a.composer)}" title="Album: ${esc(a.composer)} · ${esc(a.mood)}"><span class="lib-e">${moodEmoji(a.mood)}</span><span class="lib-t">${esc(a.composer)} · ${esc(a.mood)}</span><span class="star" aria-hidden="true">★</span></button>`),
     ...lib.playlists.map(p => `<button class="lib" data-view="pl:${esc(p.id)}" aria-pressed="${v === 'pl:' + p.id}"><span class="lib-e">📁</span><span class="lib-t">${esc(p.name)}</span><span class="n">${p.songs.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`),
-    `<button class="lib new" id="newPl"><span class="lib-e">＋</span><span class="lib-t">New playlist</span></button>`
+    `<button class="lib new" id="newPl" title="${state.user ? 'Make a new playlist' : 'Sign in to make playlists'}"><span class="lib-e">＋</span><span class="lib-t">New playlist</span></button>`
   ];
   $('#library').innerHTML = items.join('');
 }
@@ -403,22 +413,27 @@ function updatePlayerLike() {
   const b = $('#pLike'), on = !!(player.current && isLiked(player.current.id));
   b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', on ? 'Unlike' : 'Like'); b.title = on ? 'Remove from Liked songs' : 'Add to Liked songs';
 }
+/* playlists are saved in the signed-in user's account; the list on screen updates right away */
+const savePl = p => RisutoAccount.savePlaylist(p).catch(() => {});
+function needSignIn(why) { if (state.user) return false; signInDialog(why); return true; }
 function removeFromPlaylist(id) {
   const v = viewInfo(); if (!v || v.kind !== 'pl') return;
   const i = v.pl.songs.indexOf(id); if (i < 0) return;
-  v.pl.songs.splice(i, 1); saveLib(); render();
-  const s = byId(id); toast(`Removed "${s ? s.title : 'song'}" from ${v.pl.name}`, {label:'Undo', run:() => { v.pl.songs.splice(i, 0, id); saveLib(); render(); }});
+  v.pl.songs.splice(i, 1); savePl(v.pl); render();
+  const s = byId(id); toast(`Removed "${s ? s.title : 'song'}" from ${v.pl.name}`, {label:'Undo', run:() => { v.pl.songs.splice(i, 0, id); savePl(v.pl); render(); }});
 }
 const cleanName = n => String(n || '').trim().replace(/\s+/g, ' ').slice(0, 60);
-function createPlaylist(name) { const p = {id:newId(), name, songs:[]}; lib.playlists.push(p); saveLib(); return p; }
+function createPlaylist(name, songs) { const p = {id:RisutoAccount.newPlaylistId(), name, songs:songs || [], created:Date.now()}; lib.playlists.push(p); savePl(p); return p; }
 function addToPlaylistDialog(id) {
   const s = byId(id); if (!s) return;
+  if (needSignIn('Sign in to make playlists. They are saved to your account, so they are on every device you use.')) return;
   dialog(`<h2>Add to playlist</h2><p><b>${esc(s.title)}</b> · ${esc(s.movie)} ${s.year}</p>
     <div class="pl-pick">${lib.playlists.map(p => { const has = p.songs.includes(id); return `<button type="button" class="pl-opt" data-pltoggle="${esc(p.id)}" data-song="${id}" aria-pressed="${has}"><span class="lib-e">📁</span><span class="pl-name">${esc(p.name)}<span class="s">${p.songs.length} ${p.songs.length === 1 ? 'song' : 'songs'}</span></span><span class="pl-state">${has ? '✓ Added' : 'Add'}</span></button>`; }).join('') || '<p class="s">You have no playlists yet. Make one below.</p>'}</div>
     <div class="pl-new"><input id="plName" maxlength="60" placeholder="New playlist name" aria-label="New playlist name" autocomplete="off"><button type="button" class="btn solid sm" id="plCreate" data-song="${id}">Create and add</button></div>`);
   if (!lib.playlists.length) setTimeout(() => $('#plName') && $('#plName').focus(), 30);
 }
 function newPlaylistDialog() {
+  if (needSignIn('Sign in to make playlists. They are saved to your account, so they are on every device you use.')) return;
   dialog(`<h2>New playlist</h2><p>Give it a name. Then use the ＋ on any song to add it.</p>
     <div class="pl-new"><input id="plName" maxlength="60" placeholder="Playlist name" aria-label="Playlist name" autocomplete="off"><button type="button" class="btn solid sm" id="plCreate">Create</button></div>`);
   setTimeout(() => $('#plName') && $('#plName').focus(), 30);
@@ -437,26 +452,26 @@ function dialogAction(e) {
   const tg = t.closest('[data-pltoggle]');
   if (tg) {
     const p = playlistById(tg.dataset.pltoggle), id = tg.dataset.song; if (!p) return;
-    const i = p.songs.indexOf(id); i >= 0 ? p.songs.splice(i, 1) : p.songs.push(id); saveLib();
+    const i = p.songs.indexOf(id); i >= 0 ? p.songs.splice(i, 1) : p.songs.push(id); savePl(p);
     tg.setAttribute('aria-pressed', String(i < 0)); tg.querySelector('.pl-state').textContent = i < 0 ? '✓ Added' : 'Add';
     tg.querySelector('.pl-name .s').textContent = `${p.songs.length} ${p.songs.length === 1 ? 'song' : 'songs'}`;
     render(); return true;
   }
   if (t.closest('#plCreate')) {
     const name = cleanName($('#plName').value); if (!name) { $('#plName').focus(); return true; }
-    const p = createPlaylist(name), id = t.closest('#plCreate').dataset.song;
-    if (id) { p.songs.push(id); saveLib(); const s = byId(id); toast(`📁 Added "${s.title}" to ${name}`); $('#dlg').close(); render(); }
+    const id = t.closest('#plCreate').dataset.song, p = createPlaylist(name, id ? [id] : []);
+    if (id) { const s = byId(id); toast(`📁 Added "${s.title}" to ${name}`); $('#dlg').close(); render(); }
     else { $('#dlg').close(); openView('pl:' + p.id); toast(`📁 Made playlist ${name}`); }
     return true;
   }
   if (t.closest('#plSaveName')) {
     const v = viewInfo(), name = cleanName($('#plName').value); if (!v || !name) return true;
-    v.pl.name = name; saveLib(); $('#dlg').close(); render(); return true;
+    v.pl.name = name; savePl(v.pl); $('#dlg').close(); render(); return true;
   }
   if (t.closest('#plDelYes')) {
     const v = viewInfo(); if (!v) return true;
-    const i = lib.playlists.indexOf(v.pl), p = v.pl; lib.playlists.splice(i, 1); saveLib(); $('#dlg').close(); openView('');
-    toast(`Deleted ${p.name}`, {label:'Undo', run:() => { lib.playlists.splice(i, 0, p); saveLib(); openView('pl:' + p.id); }});
+    const i = lib.playlists.indexOf(v.pl), p = v.pl; lib.playlists.splice(i, 1); RisutoAccount.deletePlaylist(p.id).catch(() => {}); $('#dlg').close(); openView('');
+    toast(`Deleted ${p.name}`, {label:'Undo', run:() => { lib.playlists.splice(i, 0, p); savePl(p); openView('pl:' + p.id); }});
     return true;
   }
   return false;
@@ -477,6 +492,7 @@ document.querySelectorAll('.seg button').forEach(b => b.onclick = () => {
   setSource(src);
 });
 function setSource(src) {
+  if (state.src !== src) sync({src});
   state.src = src; localStorage.setItem('risuto.src', src);
   document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-checked', String(x.dataset.src === src)));
   $('#pSrc').textContent = src === 'spotify' ? 'Spotify' : 'YouTube';
@@ -484,19 +500,106 @@ function setSource(src) {
   if (player.current) player.play(player.i);
 }
 function updateAccount() {
-  const a = $('#account');
-  a.textContent = RisutoSpotify.ready() ? (RisutoSpotify.name() || 'Spotify connected') : 'Sign in';
+  const a = $('#account'), u = state.user;
+  if (u) {
+    const ini = u.name.split(/[\s._-]+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
+    a.innerHTML = u.photo ? `<img class="avatar" src="${esc(u.photo)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(ini)}</span>`;
+    a.classList.add('signed-in'); a.setAttribute('aria-label', `Account: ${u.name}`);
+  } else {
+    a.textContent = 'Sign in'; a.classList.remove('signed-in'); a.removeAttribute('aria-label');
+  }
 }
-$('#account').onclick = () => {
+const spotifyBlock = () => {
   const sp = RisutoSpotify.ready();
-  dialog(`<h2>Sign in</h2>
-  <p><b>YouTube</b> plays every song for free, no sign-in needed. Saving playlists to your YouTube account is coming later.</p>
-  <p><b>Spotify</b> plays songs inside Risuto if you have Spotify Premium.</p>
-  <p>${sp ? '<button class="btn ghost" type="button" id="spOut">Disconnect Spotify</button>' : '<button class="btn solid" type="button" id="spIn">Connect Spotify Premium</button>'}</p>
-  <p><b>Apple Music</b> is coming soon.</p>`);
+  return `<div class="dlg-sec"><h3>Spotify</h3><p>Plays songs inside Risuto with Spotify Premium.${sp ? ` Connected as ${esc(RisutoSpotify.name() || 'Spotify user')}.` : ''}</p>
+  ${sp ? '<button class="btn ghost" type="button" id="spOut">Disconnect Spotify</button>' : '<button class="btn ghost" type="button" id="spIn">Connect Spotify Premium</button>'}</div>`;
+};
+function wireSpotify() {
   const i = $('#spIn'), o = $('#spOut');
   if (i) i.onclick = () => RisutoSpotify.login();
   if (o) o.onclick = () => { RisutoSpotify.logout(); setSource('youtube'); $('#dlg').close(); };
+}
+$('#account').onclick = () => state.user ? accountDialog() : signInDialog();
+function signInDialog(why) {
+  const can = window.RisutoAccount && RisutoAccount.available();
+  dialog(`<h2>Sign in to Risuto</h2>
+  <p>${esc(why || 'Make playlists, and keep your liked songs, albums and settings on every device. Risuto works without an account too.')}</p>
+  ${can ? `<button class="btn solid wide" type="button" id="gIn">Continue with Google</button>
+  <div class="or"><span>or</span></div>
+  <div class="email-row"><input type="email" id="emIn" placeholder="you@example.com" autocomplete="email" aria-label="Email address"><button class="btn ghost" type="button" id="emGo">Email me a link</button></div>
+  <p class="s" id="emMsg">We'll email you a link that signs you in. No password needed.</p>` : '<p><b>Sign-in is not available right now.</b> Please try again later.</p>'}
+  <p class="s">By signing in you agree to our <a href="privacy.html">privacy policy</a>.</p>
+  ${why ? '' : spotifyBlock()}`);
+  wireSpotify();
+  if (!can) return;
+  $('#gIn').onclick = async () => {
+    try { await RisutoAccount.signInGoogle(); $('#dlg').close(); }
+    catch (e) { const m = RisutoAccount.friendly(e); if (m) toast(m); }
+  };
+  const go = async () => {
+    const em = $('#emIn').value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(em)) { $('#emMsg').textContent = "That email address doesn't look right."; return; }
+    $('#emGo').disabled = true;
+    try { await RisutoAccount.sendLink(em); $('#emMsg').innerHTML = `<b>Check your email.</b> We sent a sign-in link to ${esc(em)}. Open it on this device.`; }
+    catch (e) { $('#emMsg').textContent = RisutoAccount.friendly(e); }
+    $('#emGo').disabled = false;
+  };
+  $('#emGo').onclick = go; $('#emIn').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
+}
+function accountDialog() {
+  const u = state.user;
+  dialog(`<h2>${esc(u.name)}</h2><p class="s">${esc(u.email)}</p>
+  <div class="stats"><div><b>${lib.liked.length}</b><span>liked</span></div><div><b>${lib.albums.length}</b><span>albums</span></div><div><b>${lib.playlists.length}</b><span>playlists</span></div><div><b>${hidden.size}</b><span>removed</span></div></div>
+  <p>Your playlists, likes, albums, removed songs and settings are saved to your account and sync across devices.</p>
+  <p><button class="btn ghost" type="button" id="outBtn">Sign out</button></p>
+  ${spotifyBlock()}
+  <div class="dlg-sec"><h3>Delete account</h3><p>Removes your account and everything saved in it, including your playlists. This can't be undone.</p><button class="btn danger" type="button" id="delBtn">Delete my account</button></div>
+  <p class="s"><a href="privacy.html">Privacy policy</a></p>`);
+  wireSpotify();
+  $('#outBtn').onclick = async () => { await RisutoAccount.signOut(); $('#dlg').close(); };
+  $('#delBtn').onclick = () => {
+    const b = $('#delBtn');
+    if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Yes, delete everything'; return; }
+    b.disabled = true;
+    RisutoAccount.deleteAccount().then(() => { $('#dlg').close(); toast('Your account was deleted'); })
+      .catch(e => { b.disabled = false; toast(RisutoAccount.friendly(e)); });
+  };
+}
+function askEmail() {
+  return new Promise(res => {
+    dialog(`<h2>Confirm your email</h2><p>You opened the sign-in link on a different device or browser. Type the email address you used.</p>
+    <div class="email-row"><input type="email" id="emAsk" autocomplete="email" aria-label="Email address"><button class="btn solid" type="button" id="emOk">Sign in</button></div>`);
+    const done = () => { const v = $('#emAsk').value.trim(); $('#dlg').close(); res(v); };
+    $('#emOk').onclick = done; $('#emAsk').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); done(); } };
+    $('#dlg').addEventListener('close', () => res(''), {once: true});
+  });
+}
+
+/* ---------- account data in and out ---------- */
+function applyData(d) {
+  hidden.clear(); (d.hidden || []).forEach(x => hidden.add(x)); localStorage.setItem('risuto.hidden', JSON.stringify([...hidden]));
+  lib.liked = [...(d.liked || [])]; lib.albums = (d.albums || []).filter(a => a && a.composer && a.mood);
+  localStorage.setItem(LIB_KEY, JSON.stringify({liked: lib.liked, albums: lib.albums}));
+  if (d.theme) applyTheme(d.theme);
+  if (d.src && d.src !== state.src && (d.src === 'youtube' || RisutoSpotify.ready())) { state.src = d.src; localStorage.setItem('risuto.src', d.src); document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-checked', String(x.dataset.src === d.src))); }
+  if (state.songs.length) render();
+}
+const accountHooks = {
+  toast,
+  askEmail,
+  localData: () => ({theme: themeSel.value, src: state.src, hidden: [...hidden], liked: lib.liked, albums: lib.albums}),
+  onUser: (u, data) => {
+    const wasIn = !!state.user; authKnown = true; plLoaded = false;
+    state.user = u; updateAccount();
+    if (u && data) { applyData(data); if (u.fresh) toast(`Signed in as ${u.name}`); }
+    if (!u && wasIn) {
+      // Signed out: clear this device so the next person starts fresh. Everything stays in the account.
+      lib.playlists = []; applyData({hidden: [], liked: [], albums: []}); toast('Signed out. Your songs and playlists are saved in your account.');
+    }
+    if (state.songs.length) render();
+  },
+  onRemote: d => applyData(d),
+  onPlaylists: list => { if (list) lib.playlists = list; plLoaded = true; if (state.songs.length) render(); }
 };
 
 /* ---------- player ---------- */
@@ -572,5 +675,6 @@ setInterval(() => player.tick(), 500);
 /* ---------- boot ---------- */
 RisutoSpotify.init(CFG.spotifyClientId, { onReady: () => { updateAccount(); if (localStorage.getItem('risuto.src') === 'spotify') setSource('spotify'); }, toast });
 updateAccount();
+if (window.RisutoAccount) RisutoAccount.init(CFG.firebase, accountHooks);
 load();
 })();

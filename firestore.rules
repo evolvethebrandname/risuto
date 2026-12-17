@@ -1,0 +1,39 @@
+rules_version = '2';
+// Risuto security rules. Paste these into Firebase console > Firestore Database > Rules, then Publish.
+// Each signed-in person can read and change only their own record, users/{their id}.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      function isOwner() { return request.auth != null && request.auth.uid == uid; }
+      function validData() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['name', 'theme', 'src', 'hidden', 'liked', 'albums', 'createdAt', 'updatedAt'])
+          && (!('name' in d) || (d.name is string && d.name.size() <= 100))
+          && (!('theme' in d) || (d.theme is string && d.theme.size() <= 20))
+          && (!('src' in d) || d.src in ['youtube', 'spotify'])
+          && (!('hidden' in d) || (d.hidden is list && d.hidden.size() <= 5000))
+          && (!('liked' in d) || (d.liked is list && d.liked.size() <= 5000))
+          && (!('albums' in d) || (d.albums is list && d.albums.size() <= 500));
+      }
+      allow read, delete: if isOwner();
+      allow create, update: if isOwner() && validData();
+
+      // Playlists: users/{uid}/playlists/{id}. Only the owner can see or change them.
+      match /playlists/{pid} {
+        function validPlaylist() {
+          let p = request.resource.data;
+          return p.keys().hasOnly(['name', 'songs', 'created', 'updatedAt'])
+            && p.name is string && p.name.size() > 0 && p.name.size() <= 60
+            && p.songs is list && p.songs.size() <= 2000
+            && (!('created' in p) || p.created is number);
+        }
+        allow read, delete: if isOwner();
+        allow create, update: if isOwner() && validPlaylist();
+      }
+    }
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
