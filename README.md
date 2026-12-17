@@ -8,6 +8,18 @@ Pick a mood, a year, a film, a composer, a hero, a heroine or a singer, and Risu
 
 Don't like a song? Press the × on its row, or the thumbs-down in the player, and it disappears from your playlists. Removed songs are remembered in your browser, and you can bring them back from the "Removed" link under the playlist title.
 
+**Your library.** The strip at the top of the home page holds everything you've saved:
+
+- **Liked songs:** press the ♡ on any song or in the player.
+- **Albums:** an album is one composer plus one mood. Pick a composer icon and a mood tile, then press **☆ Save album**.
+- **Playlists:** press the ＋ on any song to add it to a playlist or make a new one. Playlists need an account, so you'll be asked to sign in first.
+
+Likes and albums work without an account and stay in your browser. Once you sign in, they're saved to your account too.
+
+**Moods and filters.** Mood tiles sit under the composer icons, each with its own emoji: 💘 Romantic, 🕺 Dance, 😎 Feel-good, 🎶 Melody, 🔥 Motivational and 🥀 Sad. Year, film, hero, heroine and singer are in the left panel, which you can hide with the ☰ button or the ‹ arrow.
+
+**Accounts are optional.** Sign in with Google or with an emailed link to make playlists, and your likes, albums, removed songs, theme and player choice sync across your devices.
+
 Risuto never hosts any audio itself.
 
 ## What counts as "popular"
@@ -32,6 +44,9 @@ Anything that couldn't be found shows as "Unknown".
 | `assets/style.css` | Look and themes (Midnight, Daylight, Sandal, High contrast) |
 | `assets/app.js` | Filters, playlist and YouTube player |
 | `assets/spotify.js` | Spotify Premium sign-in and playback |
+| `assets/account.js` | Risuto sign-in, saved data and playlists (Firebase) |
+| `firestore.rules` | Who can read and change saved data |
+| `privacy.html` | Privacy policy |
 | `config.js` | Settings, including the Spotify Client ID |
 | `data/songs-YYYY.json` | The songs for each year |
 
@@ -65,3 +80,17 @@ YouTube videos won't play if you open `index.html` straight from your files. The
 4. Copy the **Client ID** into `config.js`.
 
 Spotify starts every new app in development mode. In that mode, only accounts you add under **User Management** in the dashboard can sign in.
+
+## Accounts and saved data
+
+Sign-in and saved data use Google Firebase (free Spark plan):
+
+- **Firebase Authentication:** Google and email-link sign-in. No passwords.
+- **Cloud Firestore:** one record per person at `users/{their id}`, holding `name`, `theme`, `src`, `hidden` (removed song ids), `liked` (liked song ids) and `albums` (saved composer + mood pairs). Each playlist is its own record at `users/{their id}/playlists/{playlist id}`, holding `name`, `songs` (song ids in order) and `created`.
+- **`firestore.rules`:** the security rules. Each person can read and change only their own records. Whenever this file changes, paste it into Firebase console → Firestore Database → Rules and click **Publish**.
+- **`assets/account.js`:** the sign-in and sync code. It loads the Firebase SDK from Google's CDN, so there is still no build step.
+- **`privacy.html`:** the privacy policy, which Google sign-in requires.
+
+The Firebase settings in `config.js` are safe to publish; they only identify the project.
+
+To test sign-in without touching real accounts, run the Firebase emulators (`npx firebase emulators:start --only auth,firestore`) and open `http://localhost:8000/?emulator`.
