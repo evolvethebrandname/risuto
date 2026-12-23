@@ -22,13 +22,19 @@ const hidden = new Set(JSON.parse(localStorage.getItem('risuto.hidden') || '[]')
 const sync = data => window.RisutoAccount && state.user && RisutoAccount.save(data);
 const saveHidden = () => { localStorage.setItem('risuto.hidden', JSON.stringify([...hidden])); sync({hidden: [...hidden]}); };
 
-/* moods: one emoji and colour each, used on the mood tiles, song rows and album covers */
-const MOODS = {
-  'Romantic': {e:'💘', h:340}, 'Dance': {e:'🕺', h:28}, 'Feel-good': {e:'😎', h:48},
-  'Melody': {e:'🎶', h:200}, 'Motivational': {e:'🔥', h:8}, 'Sad': {e:'🥀', h:250}
-};
-const moodEmoji = m => (MOODS[m] || {}).e || (m === UNKNOWN ? '❔' : '🎵');
-const moodHue = m => (MOODS[m] || {}).h ?? 220;
+/* moods: icon shapes and colours live in assets/icons.js */
+const MOODS = window.RISUTO_MOODS || {};
+const PLAIN = {c:'#7c828b', d:'#40444b', a:'', b:'M26 12L52 7V41A8 7 0 1 1 46 34.400V19L32 21.700V49A8 7 0 1 1 26 42.400Z', s:''};
+const mood = m => MOODS[m] || PLAIN;
+const glyph = m => { const i = mood(m); return `<svg class="gly" viewBox="0 0 64 64" aria-hidden="true"><path d="${i.a}" opacity=".5"/><path d="${i.b}" fill-rule="evenodd"/><path class="ln" d="${i.s}"/></svg>`; };
+const tone = m => { const i = mood(m); return `--c:${i.c};--d:${i.d}`; };
+const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const HEART = 'M12 20s-7-4.400-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.600-9 9-9 9z', PLUS = 'M12 5v14M5 12h14', CROSS = 'M6 6l12 12M18 6L6 18', CHECK = 'M5 13l4 4L19 7';
+/* a playlist's cover: a small record in its own colours */
+const disc = n => { const h = hue(n); return `<span class="disc" style="--h:${h}" aria-hidden="true"></span>`; };
+
+/* composer photos (data/composers.json): file, photographer, licence and source page */
+let photos = {};
 
 /* the user's library.
    Liked songs and favourite albums (composer + mood) work without an account: they're kept in this browser,
@@ -55,15 +61,19 @@ function viewInfo() {
 
 /* ---------- theme ---------- */
 const themeSel = $('#theme');
-const savedTheme = localStorage.getItem('risuto.theme') || 'midnight';
-document.documentElement.dataset.theme = savedTheme; themeSel.value = savedTheme;
+const savedTheme = localStorage.getItem('risuto.theme') || 'grey';
 function applyTheme(t) { if (![...themeSel.options].some(o => o.value === t)) return; document.documentElement.dataset.theme = t; themeSel.value = t; localStorage.setItem('risuto.theme', t); }
+/* looks from before the glass redesign (midnight, daylight, sandal) fall back to the default, grey */
+const knownTheme = [...themeSel.options].some(o => o.value === savedTheme) ? savedTheme : 'grey';
+document.documentElement.dataset.theme = knownTheme; themeSel.value = knownTheme;
 themeSel.onchange = () => { applyTheme(themeSel.value); sync({theme: themeSel.value}); };
 
 /* ---------- data ---------- */
 async function load() {
   const years = CFG.years || [];
+  const pics = fetch('data/composers.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
   const parts = await Promise.all(years.map(y => fetch(`data/songs-${y}.json`).then(r => r.ok ? r.json() : []).catch(() => [])));
+  photos = await pics;
   state.songs = parts.flat();
   songIndex = new Map(state.songs.map(s => [s.id, s]));
   state.songs.forEach(s => s._q = [s.title, s.movie, s.composer, s.hero, s.heroine, ...(s.singers||[])].join(' ').toLowerCase());
@@ -132,10 +142,10 @@ const fmtViews = v => !v ? '' : v >= 1e9 ? (v/1e9).toFixed(1)+'B' : v >= 1e6 ? (
 function title() {
   const parts = [];
   const take = k => [...state.sel[k]];
-  const film = take('film'), comp = take('composer'), hero = take('hero'), her = take('heroine'), sing = take('singer'), mood = take('mood'), yr = take('year').map(Number).sort();
+  const film = take('film'), comp = take('composer'), hero = take('hero'), her = take('heroine'), sing = take('singer'), moods = take('mood'), yr = take('year').map(Number).sort();
   if (film.length) parts.push(film.map(f => f.replace(/ \(\d{4}\)$/, '')).join(' & '));
   if (comp.length) parts.push(comp.join(' & '));
-  if (mood.length) parts.push(mood.map(m => `${moodEmoji(m)} ${m}`).join(' & '));
+  if (moods.length) parts.push(moods.join(' & '));
   if (hero.length) parts.push(hero.join(' & '));
   if (her.length) parts.push(her.join(' & '));
   if (sing.length) parts.push('sung by ' + sing.join(' & '));
@@ -146,7 +156,8 @@ function title() {
 }
 function renderActive() {
   const chips = [];
-  FACETS.forEach(f => state.sel[f.key].forEach(v => chips.push(`<button class="chip" data-f="${f.key}" data-v="${esc(v)}" aria-label="Remove ${esc(v)}">${esc(v === UNKNOWN ? UNKNOWN + ' ' + f.label.toLowerCase() : v)}<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`)));
+  /* composers and moods already show as picked above the list */
+  FACETS.forEach(f => state.sel[f.key].forEach(v => (!f.home || v === UNKNOWN) && chips.push(`<button class="chip" data-f="${f.key}" data-v="${esc(v)}" aria-label="Remove ${esc(v)}">${esc(v === UNKNOWN ? UNKNOWN + ' ' + f.label.toLowerCase() : v)}<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>`)));
   $('#active').innerHTML = chips.join('');
 }
 function renderRows() {
@@ -156,18 +167,18 @@ function renderRows() {
     const v = viewInfo(), anyFilter = state.q || FACETS.some(f => state.sel[f.key].size);
     rows.innerHTML = v && v.kind === 'loading' ? '<div class="empty"><b>Loading your playlist…</b></div>'
       : v && !anyFilter
-      ? (v.kind === 'liked' ? '<div class="empty"><b>No liked songs yet</b>Tap the ♡ on any song to keep it here.</div>' : '<div class="empty"><b>This playlist is empty</b>Tap the ＋ on any song to add it here.</div>')
-      : '<div class="empty"><b>No songs match all of these</b>Remove a filter above, or try Surprise me.</div>';
+      ? (v.kind === 'liked' ? '<div class="empty"><b>No liked songs yet</b>Press the heart on any song to keep it here.</div>' : '<div class="empty"><b>This playlist is empty</b>Press the plus on any song to add it here.</div>')
+      : '<div class="empty"><b>No songs match all of these</b>Remove a filter, or press the dice for a surprise mix.</div>';
     $('#more').hidden = true; return;
   }
   const inPl = state.view.startsWith('pl:');
   const cur = player.current && player.current.id;
-  rows.innerHTML = L.slice(0, state.shown).map((s,i) => `<div class="row song ${s.id===cur?'playing':''}" role="row" data-id="${s.id}">
-    <button class="idx" aria-label="Play ${esc(s.title)}"><span>${i+1}</span><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg></button>
-    <div style="min-width:0"><span class="t">${esc(s.title)}${s.mood ? `<span class="mood" style="--h:${moodHue(s.mood)}">${moodEmoji(s.mood)} ${esc(s.mood)}</span>` : ''}</span><span class="s">${esc((s.singers||[]).join(', ') || 'Unknown singers')}<span class="d-only"> · ${esc(s.composer || 'Unknown composer')}</span><span class="m-only"> · ${esc(s.movie)} ${s.year}</span></span></div>
-    <span class="c-movie"><b>${esc(s.movie)}</b></span>
+  rows.innerHTML = L.slice(0, state.shown).map(s => `<div class="row song ${s.id===cur?'playing':''}" role="listitem" data-id="${s.id}">
+    <button class="idx" style="${tone(s.mood)}" aria-label="Play ${esc(s.title)}" title="${esc(s.mood || 'Untagged')}">${glyph(s.mood)}<svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg></button>
+    <span class="t">${esc(s.title)}</span>
+    <span class="s">${esc((s.singers||[]).join(', ') || 'Unknown singers')}<span class="m-only"> · ${esc(s.movie)} ${s.year}</span></span>
+    <span class="c-movie">${esc(s.movie)} · ${s.year}</span>
     <span class="c-cast">${esc(s.hero || 'Unknown hero')}, ${esc(s.heroine || 'Unknown heroine')}</span>
-    <span class="c-year">${s.year}</span>
     <span class="c-views">${fmtViews(s.views)}</span>
     <span class="acts">
       <button class="act heart" data-like="${s.id}" aria-pressed="${isLiked(s.id)}" aria-label="${isLiked(s.id) ? 'Unlike' : 'Like'} ${esc(s.title)}" title="${isLiked(s.id) ? 'Remove from Liked songs' : 'Add to Liked songs'}"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/></svg></button>
@@ -177,7 +188,7 @@ function renderRows() {
     </span></div>`).join('');
   $('#more').hidden = L.length <= state.shown;
 }
-/* composer icons: ordered by total YouTube views of their songs, most popular first */
+/* composers: ordered by total YouTube views of their songs, most popular first */
 let composerOrder = [], showAllComposers = false;
 function rankComposers() {
   const views = new Map(), songs = new Map();
@@ -198,13 +209,14 @@ function renderComposers() {
   box.classList.toggle('all', showAllComposers);
   box.innerHTML = top.map(name => {
     const n = c.get(name) || 0, on = sel.has(name);
+    const pic = photos[name];
     return `<button class="comp" data-comp="${esc(name)}" aria-pressed="${on}" ${!n && !on ? 'data-empty' : ''} title="${esc(name)}: ${n} ${n === 1 ? 'song' : 'songs'}">
-      <span class="comp-av" style="--h:${hue(name)}">${esc(monogram(name))}</span><span class="comp-name">${esc(name)}</span><span class="n">${n} ${n === 1 ? 'song' : 'songs'}</span></button>`;
+      <span class="comp-av" style="--h:${hue(name)}">${pic ? `<img src="assets/composers/${esc(pic.file)}" alt="" width="70" height="70" loading="lazy">` : esc(monogram(name))}</span><span class="comp-name">${esc(name)}</span></button>`;
   }).join('');
   $('#compMore').textContent = showAllComposers ? 'Show fewer' : `Show all ${composerOrder.length}`;
   $('#compMore').setAttribute('aria-expanded', String(showAllComposers));
 }
-/* mood tiles under the composers: one mood at a time, click again to clear */
+/* moods under the composers: one mood at a time, click again to clear */
 function renderMoods() {
   const box = $('#moods'); if (!state.songs.length) { box.innerHTML = ''; return; }
   const c = counts(FACETS.find(f => f.key === 'mood')), sel = state.sel.mood;
@@ -212,21 +224,21 @@ function renderMoods() {
   const order = [...all.keys()].sort((a, b) => (a === UNKNOWN) - (b === UNKNOWN) || all.get(b) - all.get(a));
   box.innerHTML = order.map(m => {
     const n = c.get(m) || 0, on = sel.has(m);
-    return `<button class="mood-tile" data-mood="${esc(m)}" aria-pressed="${on}" ${!n && !on ? 'data-empty' : ''} style="--h:${moodHue(m)}" title="${esc(m)}: ${n} ${n === 1 ? 'song' : 'songs'}">
-      <span class="mood-e" aria-hidden="true">${moodEmoji(m)}</span><span class="mood-txt"><span class="mood-name">${esc(m === UNKNOWN ? 'Untagged' : m)}</span><span class="n">${n} ${n === 1 ? 'song' : 'songs'}</span></span></button>`;
+    return `<button class="mood" data-mood="${esc(m)}" aria-pressed="${on}" ${!n && !on ? 'data-empty' : ''} style="${tone(m)}" title="${esc(m)}: ${n} ${n === 1 ? 'song' : 'songs'}">
+      <span class="gem">${glyph(m)}</span><span class="mood-txt"><span class="mood-name">${esc(m === UNKNOWN ? 'Untagged' : m)}</span><span class="n">${n} ${n === 1 ? 'song' : 'songs'}</span></span></button>`;
   }).join('');
 }
-/* "Your library" strip: all songs, liked songs, saved albums, playlists */
+/* "Playlists" strip: all songs, liked songs, saved albums, playlists */
 function renderLibrary() {
   const v = state.view;
-  $('#libSub').textContent = state.user ? 'Saved to your account' : 'Likes and albums stay in this browser. Sign in to make playlists.';
+  $('#libSub').textContent = state.user ? 'In your account' : 'In this browser';
   const albumOn = a => !v && state.sel.composer.size === 1 && state.sel.mood.size === 1 && state.sel.composer.has(a.composer) && state.sel.mood.has(a.mood);
   const items = [
-    `<button class="lib" data-view="" aria-pressed="${!v && !lib.albums.some(albumOn)}"><span class="lib-e">🎧</span><span class="lib-t">All songs</span></button>`,
-    `<button class="lib" data-view="liked" aria-pressed="${v === 'liked'}"><span class="lib-e">❤️</span><span class="lib-t">Liked songs</span><span class="n">${lib.liked.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`,
-    ...lib.albums.map((a, i) => `<button class="lib album" data-album="${i}" aria-pressed="${albumOn(a)}" style="--h:${hue(a.composer)}" title="Album: ${esc(a.composer)} · ${esc(a.mood)}"><span class="lib-e">${moodEmoji(a.mood)}</span><span class="lib-t">${esc(a.composer)} · ${esc(a.mood)}</span><span class="star" aria-hidden="true">★</span></button>`),
-    ...lib.playlists.map(p => `<button class="lib" data-view="pl:${esc(p.id)}" aria-pressed="${v === 'pl:' + p.id}"><span class="lib-e">📁</span><span class="lib-t">${esc(p.name)}</span><span class="n">${p.songs.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`),
-    `<button class="lib new" id="newPl" title="${state.user ? 'Make a new playlist' : 'Sign in to make playlists'}"><span class="lib-e">＋</span><span class="lib-t">New playlist</span></button>`
+    `<button class="lib" data-view="" aria-pressed="${!v && !lib.albums.some(albumOn)}"><span class="lib-e ink">${icon('M9 18V6l10-2v12M9 18a2 2 0 1 1-4 0a2 2 0 0 1 4 0zM19 16a2 2 0 1 1-4 0a2 2 0 0 1 4 0z')}</span><span class="lib-t">All songs</span></button>`,
+    `<button class="lib" data-view="liked" aria-pressed="${v === 'liked'}"><span class="lib-e love">${icon(HEART)}</span><span class="lib-t">Liked songs</span><span class="n">${lib.liked.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`,
+    ...lib.albums.map((a, i) => `<button class="lib album" data-album="${i}" aria-pressed="${albumOn(a)}" style="${tone(a.mood)}" title="Album: ${esc(a.composer)} · ${esc(a.mood)}"><span class="lib-e gem">${glyph(a.mood)}</span><span class="lib-t">${esc(a.composer)} · ${esc(a.mood)}</span></button>`),
+    ...lib.playlists.map(p => `<button class="lib" data-view="pl:${esc(p.id)}" aria-pressed="${v === 'pl:' + p.id}">${disc(p.name)}<span class="lib-t">${esc(p.name)}</span><span class="n">${p.songs.filter(id => !hidden.has(id) && byId(id)).length}</span></button>`),
+    `<button class="lib new" id="newPl" title="${state.user ? 'Make a new playlist' : 'Sign in to make playlists'}"><span class="lib-e">${icon(PLUS)}</span><span class="lib-t">New playlist</span></button>`
   ];
   $('#library').innerHTML = items.join('');
 }
@@ -241,11 +253,9 @@ function renderViewActions() {
   if (ok) {
     const on = albumIndex(c, m) >= 0;
     fa.setAttribute('aria-pressed', String(on));
-    fa.querySelector('.ico').textContent = on ? '★' : '☆';
     fa.querySelector('.lbl').textContent = on ? 'Saved album' : 'Save album';
     fa.title = on ? 'Remove this album from your library' : `Save ${c} · ${m} as a favourite album`;
   }
-  $('#moodHint').textContent = ok ? (albumIndex(c, m) >= 0 ? 'This album is in your library' : 'Press ☆ Save album to keep this composer + mood') : 'Pick a composer and a mood to make an album you can save';
 }
 function updateFilterBadge() {
   const n = FACETS.filter(f => !f.home).reduce((a, f) => a + state.sel[f.key].size, 0);
@@ -259,18 +269,13 @@ function render() {
   state.list = filtered();
   renderFacets(); renderActive(); renderComposers(); renderMoods(); renderLibrary(); renderViewActions(); updateFilterBadge(); updatePlayerLike();
   const vi = viewInfo();
-  $('#plEyebrow').textContent = vi ? (vi.kind === 'liked' ? 'Your favourites' : 'Your playlist') : (state.sel.composer.size === 1 && state.sel.mood.size === 1 ? 'Album' : 'Your mix');
   const t = title(); $('#plTitle').textContent = t; document.title = (t === 'All popular songs' ? '' : t + ' · ') + 'Risuto';
   const films = new Set(state.list.map(s => s.movie)).size;
   $('#plMeta').innerHTML = `${state.list.length.toLocaleString()} ${state.list.length === 1 ? "song" : "songs"} from ${films.toLocaleString()} ${films === 1 ? "film" : "films"}` + (hidden.size ? ` · <button class="link" id="removedBtn">Removed (${hidden.size})</button>` : '');
   $('#count').textContent = state.list.length > state.shown ? `Showing ${state.shown} of ${state.list.length.toLocaleString()}` : '';
-  const main = ['film','composer','hero','heroine','singer','mood'].map(k => [...state.sel[k]].filter(v => v !== UNKNOWN)[0]).find(Boolean);
-  const yrs = [...new Set([...state.sel.year, ...[...state.sel.film].map(f => (f.match(/\((\d{4})\)$/) || [])[1]).filter(Boolean)])].sort();
-  const cov = $('#cover');
-  const oneMood = state.sel.mood.size === 1 ? [...state.sel.mood][0] : '';
-  cov.style.background = vi ? '' : oneMood ? `linear-gradient(135deg,hsl(${moodHue(oneMood)} 70% 50%),hsl(${moodHue(oneMood) + 40} 55% 26%))` : '';
-  if (vi) { cov.innerHTML = `<span class="cover-e">${vi.kind === 'liked' ? '❤️' : '📁'}</span>${esc(vi.name)}<small>${vi.ids.length} ${vi.ids.length === 1 ? 'song' : 'songs'}</small>`; renderRows(); writeHash(); return; }
-  cov.innerHTML = (oneMood ? `<span class="cover-e">${moodEmoji(oneMood)}</span>` : '') + esc(main || 'Risuto mix') + `<small>${esc(yrs.length ? (yrs.length > 1 ? yrs[0] + '–' + yrs[yrs.length-1] : yrs[0]) : '2003–2013')}</small>`;
+  /* the picked mood colours the rings and the player */
+  const picked = !vi && state.sel.mood.size === 1 ? MOODS[[...state.sel.mood][0]] : null;
+  document.documentElement.style.setProperty('--pick', picked ? picked.c : 'var(--text)');
   renderRows(); writeHash();
 }
 
@@ -348,11 +353,11 @@ $('#surprise').onclick = () => {
   picks.sort(() => Math.random() - .5).slice(0, 2).forEach(([k, v]) => state.sel[k].add(v));
   state.q = ''; $('#q').value = ''; render(); toast('New mix: ' + title());
 };
-/* left filter panel: a drawer on phones, a collapsible column on wider screens (remembered) */
+/* left filter panel: a drawer on phones, a column on wider screens. Hidden until opened, then remembered */
 const filtersEl = $('#filters'), scrim = $('#scrim'), layoutEl = $('.layout'), mq = matchMedia('(max-width:860px)');
-const setCollapsed = c => { layoutEl.classList.toggle('collapsed', c); localStorage.setItem('risuto.filtersCollapsed', c ? '1' : ''); syncFiltBtn(); };
+const setCollapsed = c => { layoutEl.classList.toggle('collapsed', c); localStorage.setItem('risuto.filtersOpen', c ? '' : '1'); syncFiltBtn(); };
 const syncFiltBtn = () => $('#openFilters').setAttribute('aria-expanded', String(mq.matches ? filtersEl.classList.contains('open') : !layoutEl.classList.contains('collapsed')));
-layoutEl.classList.toggle('collapsed', !!localStorage.getItem('risuto.filtersCollapsed'));
+layoutEl.classList.toggle('collapsed', !localStorage.getItem('risuto.filtersOpen'));
 const closeF = () => { filtersEl.classList.remove('open'); scrim.hidden = true; syncFiltBtn(); };
 $('#openFilters').onclick = () => {
   if (mq.matches) { filtersEl.classList.add('open'); scrim.hidden = false; syncFiltBtn(); }
@@ -363,7 +368,7 @@ scrim.onclick = closeF; mq.addEventListener('change', () => { closeF(); syncFilt
 $('#favAlbum').onclick = () => {
   const c = [...state.sel.composer][0], m = [...state.sel.mood][0], i = albumIndex(c, m);
   if (i >= 0) { const a = lib.albums.splice(i, 1)[0]; saveLib(); render(); toast(`Removed album ${c} · ${m}`, {label:'Undo', run:() => { lib.albums.splice(i, 0, a); saveLib(); render(); }}); }
-  else { lib.albums.push({composer:c, mood:m}); saveLib(); render(); toast(`${moodEmoji(m)} Saved album ${c} · ${m}`); }
+  else { lib.albums.push({composer:c, mood:m}); saveLib(); render(); toast(`Saved album ${c} · ${m}`); }
 };
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,select,textarea')) return;
@@ -407,7 +412,7 @@ function toggleLike(id) {
   const s = byId(id); if (!s) return;
   const i = lib.liked.indexOf(id);
   if (i >= 0) { lib.liked.splice(i, 1); saveLib(); render(); toast(`Removed "${s.title}" from Liked songs`, {label:'Undo', run:() => { lib.liked.splice(i, 0, id); saveLib(); render(); }}); }
-  else { lib.liked.unshift(id); saveLib(); render(); toast(`❤️ Added "${s.title}" to Liked songs`); }
+  else { lib.liked.unshift(id); saveLib(); render(); toast(`Added "${s.title}" to Liked songs`); }
 }
 function updatePlayerLike() {
   const b = $('#pLike'), on = !!(player.current && isLiked(player.current.id));
@@ -428,13 +433,13 @@ function addToPlaylistDialog(id) {
   const s = byId(id); if (!s) return;
   if (needSignIn('Sign in to make playlists. They are saved to your account, so they are on every device you use.')) return;
   dialog(`<h2>Add to playlist</h2><p><b>${esc(s.title)}</b> · ${esc(s.movie)} ${s.year}</p>
-    <div class="pl-pick">${lib.playlists.map(p => { const has = p.songs.includes(id); return `<button type="button" class="pl-opt" data-pltoggle="${esc(p.id)}" data-song="${id}" aria-pressed="${has}"><span class="lib-e">📁</span><span class="pl-name">${esc(p.name)}<span class="s">${p.songs.length} ${p.songs.length === 1 ? 'song' : 'songs'}</span></span><span class="pl-state">${has ? '✓ Added' : 'Add'}</span></button>`; }).join('') || '<p class="s">You have no playlists yet. Make one below.</p>'}</div>
+    <div class="pl-pick">${lib.playlists.map(p => { const has = p.songs.includes(id); return `<button type="button" class="pl-opt" data-pltoggle="${esc(p.id)}" data-song="${id}" aria-pressed="${has}">${disc(p.name)}<span class="pl-name">${esc(p.name)}<span class="s">${p.songs.length} ${p.songs.length === 1 ? 'song' : 'songs'}</span></span><span class="pl-state">${has ? 'Added' : 'Add'}</span></button>`; }).join('') || '<p class="s">You have no playlists yet. Make one below.</p>'}</div>
     <div class="pl-new"><input id="plName" maxlength="60" placeholder="New playlist name" aria-label="New playlist name" autocomplete="off"><button type="button" class="btn solid sm" id="plCreate" data-song="${id}">Create and add</button></div>`);
   if (!lib.playlists.length) setTimeout(() => $('#plName') && $('#plName').focus(), 30);
 }
 function newPlaylistDialog() {
   if (needSignIn('Sign in to make playlists. They are saved to your account, so they are on every device you use.')) return;
-  dialog(`<h2>New playlist</h2><p>Give it a name. Then use the ＋ on any song to add it.</p>
+  dialog(`<h2>New playlist</h2><p>Give it a name. Then press the plus on any song to add it.</p>
     <div class="pl-new"><input id="plName" maxlength="60" placeholder="Playlist name" aria-label="Playlist name" autocomplete="off"><button type="button" class="btn solid sm" id="plCreate">Create</button></div>`);
   setTimeout(() => $('#plName') && $('#plName').focus(), 30);
 }
@@ -445,7 +450,7 @@ function renamePlaylistDialog() {
 }
 function deletePlaylistDialog() {
   const v = viewInfo(); if (!v || v.kind !== 'pl') return;
-  dialog(`<h2>Delete "${esc(v.pl.name)}"?</h2><p>The playlist and its list of ${v.pl.songs.length} ${v.pl.songs.length === 1 ? 'song' : 'songs'} will be removed from this browser. The songs stay in Risuto.</p><p><button type="button" class="btn solid" id="plDelYes">Delete playlist</button></p>`);
+  dialog(`<h2>Delete "${esc(v.pl.name)}"?</h2><p>The playlist and its list of ${v.pl.songs.length} ${v.pl.songs.length === 1 ? 'song' : 'songs'} will be removed from your account. The songs stay in Risuto.</p><p><button type="button" class="btn solid" id="plDelYes">Delete playlist</button></p>`);
 }
 function dialogAction(e) {
   const t = e.target;
@@ -453,15 +458,15 @@ function dialogAction(e) {
   if (tg) {
     const p = playlistById(tg.dataset.pltoggle), id = tg.dataset.song; if (!p) return;
     const i = p.songs.indexOf(id); i >= 0 ? p.songs.splice(i, 1) : p.songs.push(id); savePl(p);
-    tg.setAttribute('aria-pressed', String(i < 0)); tg.querySelector('.pl-state').textContent = i < 0 ? '✓ Added' : 'Add';
+    tg.setAttribute('aria-pressed', String(i < 0)); tg.querySelector('.pl-state').textContent = i < 0 ? 'Added' : 'Add';
     tg.querySelector('.pl-name .s').textContent = `${p.songs.length} ${p.songs.length === 1 ? 'song' : 'songs'}`;
     render(); return true;
   }
   if (t.closest('#plCreate')) {
     const name = cleanName($('#plName').value); if (!name) { $('#plName').focus(); return true; }
     const id = t.closest('#plCreate').dataset.song, p = createPlaylist(name, id ? [id] : []);
-    if (id) { const s = byId(id); toast(`📁 Added "${s.title}" to ${name}`); $('#dlg').close(); render(); }
-    else { $('#dlg').close(); openView('pl:' + p.id); toast(`📁 Made playlist ${name}`); }
+    if (id) { const s = byId(id); toast(`Added "${s.title}" to ${name}`); $('#dlg').close(); render(); }
+    else { $('#dlg').close(); openView('pl:' + p.id); toast(`Made playlist ${name}`); }
     return true;
   }
   if (t.closest('#plSaveName')) {
@@ -481,6 +486,8 @@ $('#dlg').addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'plName') { e.preventDefault(); const b = $('#plCreate') || $('#plSaveName'); if (b) b.click(); }
 });
 $('#pLike').onclick = () => player.current && toggleLike(player.current.id);
+$('#credits').onclick = () => dialog(`<h2>Photo credits</h2><p>Composer photos come from Wikimedia Commons. They are cropped, and shown in black and white until picked.</p>
+  <ul class="credits">${Object.entries(photos).map(([n, p]) => `<li><b>${esc(n)}</b>: <a href="${esc(p.source)}" target="_blank" rel="noopener">photo</a> by ${esc(p.by)}, <a href="${esc(p.licenceUrl)}" target="_blank" rel="noopener">${esc(p.licence)}</a></li>`).join('')}</ul>`);
 $('#pAdd').onclick = () => player.current && addToPlaylistDialog(player.current.id);
 function dialog(html) { $('#dlgBody').innerHTML = html; if (!$('#dlg').open) $('#dlg').showModal(); }
 
